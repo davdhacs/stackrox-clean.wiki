@@ -241,14 +241,46 @@ git push origin --tags
 
 ## Trade-offs and Implications
 
-**All commit SHAs change.** [`git filter-repo`](https://github.com/newren/git-filter-repo)
-rewrites every commit in the graph. Even commits that never touched a removed file get
-new SHAs because parent SHAs are part of each commit's content. Applying this to
-`stackrox/stackrox` upstream would require:
+### The SHA constraint
+
+Git commit SHAs are a cryptographic chain — each commit's SHA includes its parent's
+SHA. If any ancestor commit changes (because a blob is removed from it), every
+downstream commit gets a new SHA too. This is not a `filter-repo` limitation; it is
+fundamental to git's integrity model. No tool can remove content from an ancestor
+commit while preserving a descendant's SHA.
+
+### What can be done with zero SHA changes (recommended first step)
+
+The majority of the bloat does not require touching master history at all:
+
+| Action | How | Savings | SHA impact |
+|---|---|---|---|
+| Delete the ~5 problem branches from `origin` | `git push origin --delete <branch>` | ~46 MB | None |
+| Orphaned blobs pruned by GitHub gc | Automatic once branches are deleted and blobs become unreachable | ~258 MB | None |
+
+Total: **~300 MB recoverable with branch deletions alone** — no dev coordination, no CI
+updates, no migration.
+
+The branches to delete are the ones that introduced the binary artifacts listed in
+[What Was Removed](#what-was-removed): `draft ocpinterop tests` and the local branches
+containing `tools/generate-schema/generate-schema` and `tools/retest/retest`.
+
+### Possible further optimization: full history rewrite
+
+The remaining bloat (~27 MB of Splunk artifacts) is embedded in master history —
+added ~2 years ago, deleted ~4 months ago by
+`e47086a472 ROX-33752: update Splunk TA integration test for UCC-based TA`. Removing
+them requires rewriting master history, which changes all commit SHAs.
+
+If pursued, applying this to `stackrox/stackrox` would require:
 
 - A coordinated force-push to `master` and all affected branches
 - Every contributor running `git fetch && git reset --hard origin/master`
-- CI systems, bots, and tooling that store commit SHAs (e.g. JIRA links, Prow job references) referencing invalid SHAs after the rewrite
+- CI systems, bots, and tooling that store commit SHAs (e.g. JIRA links, Prow job
+  references) referencing invalid SHAs after the rewrite
+
+For each developer the mechanical cost is one command. The coordination cost is a
+planned announcement and a maintenance window.
 
 **Refs are pruned.** `filter-repo` drops branches where all commits became empty after
 path removal. The original ~7,000 refs collapsed to ~2,000. The pruned refs were
@@ -258,12 +290,6 @@ artifacts — no active work was lost.
 **Orphaned blobs are a one-time fix.** Once stripped, they cannot re-accumulate
 naturally. New orphans would only appear from future history rewrites or abandoned
 force-pushed branches.
-
-**The Splunk artifacts were the main master-history cost.** Because `.spl` files were
-committed to master (not just branches), removing them requires rewriting master history
-— the most disruptive part of this operation. If the goal were only to clean
-branch-only artifacts with zero master SHA changes, the reduction would be more modest:
-roughly 618 MB → ~350 MB with no coordinator needed.
 
 ---
 
