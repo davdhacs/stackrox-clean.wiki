@@ -12,10 +12,10 @@ driven by four categories of bloat:
 
 | Category | Examples | Cause |
 |---|---|---|
-| Orphaned blobs | 8 mystery blobs | Unreachable from any ref — likely from prior rebases/force-pushes |
+| Orphaned blobs | 8 unreachable objects | Unreachable from any ref — likely from prior rebases/force-pushes |
 | Binaries on branches | `roxctl-central`, `generate-schema`, `retest` | Compiled artifacts accidentally committed on local branches |
 | Splunk test artifacts on master | `TA-stackrox-*.spl`, `splunk-common-information-model-cim_511.tgz` | Binary test fixtures committed to master, later deleted |
-| Accidental commits | `stackrox_diagnostic_2024_05_17_12_41_45.zip` | Diagnostic bundle committed on a branch |
+| Accidental commits | `stackrox_diagnostic_2024_05_17_12_41_45.zip` | Diagnostic bundle committed on a WIP branch |
 
 Clone cost before cleanup: **618 MB** for a bare clone with full history.
 
@@ -32,9 +32,34 @@ Clone cost before cleanup: **618 MB** for a bare clone with full history.
 | Commits | 23,013 | 23,013 (all history preserved) |
 
 The 83% reduction comes from three sources:
-- ~258 MB of orphaned/unreachable blobs (auto-dropped by filter-repo)
+- ~258 MB of orphaned/unreachable blobs auto-dropped by filter-repo
 - ~77 MB of committed binary artifacts stripped from history
 - ~178 MB recovered via `git gc --aggressive` delta-compression on the now-smaller object graph
+
+---
+
+## Removal Criteria
+
+Files were removed using two rules applied in order.
+
+### Rule 1 — Categorical removal (regardless of size)
+
+The following types of file have no place in a source repository:
+
+- **Compiled executables** — Go binaries, platform-native executables. These belong in CI artifact storage or release downloads, not source control. Fetching from a registry at test time is always preferable to committing.
+- **Third-party plugin packages** (`.spl`, `.vsix`, `.tgz` plugin bundles) — belong in a package registry or downloaded at test time.
+- **Diagnostic or debug dumps** (`*_diagnostic_*.zip`, cluster state snapshots) — these are operational artifacts; committing them is always accidental.
+- **Test cluster state artifacts** — `kubeconfig`, `admin-password`, compiled binaries captured from a live cluster run.
+
+All files removed in Pass 1 (see [Reproducible Commands](#reproducible-commands)) fall into one of these categories. Size is irrelevant — a 1 KB compiled binary is just as wrong as a 100 MB one.
+
+### Rule 2 — Size threshold safety net (10 MB)
+
+Pass 2 uses [`--strip-blobs-bigger-than 10M`](https://htmlpreview.github.io/?https://github.com/newren/git-filter-repo/blob/docs/html/git-filter-repo.html#_options) as a backstop to catch anything missed by path-based removal — for example, the same binary committed under a second filename.
+
+**Why 10 MB?** This is the threshold [recommended by GitHub](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github) as the point at which files "may cause performance problems" and should be considered for [Git LFS](https://git-lfs.com/). GitHub issues a soft warning at 50 MB and rejects pushes above 100 MB. The 10 MB line is also widely used as a pre-commit hook limit in large open source repositories and internal monorepos.
+
+This threshold is safe for this repository: the largest intentional live file is `central/testutils/testdata/imgdata.json.gz` at 9.9 MB (see [What Was Kept](#what-was-kept)). If a new legitimate file larger than 10 MB is added to master before re-running, verify the threshold is still appropriate before executing Pass 2.
 
 ---
 
@@ -42,10 +67,10 @@ The 83% reduction comes from three sources:
 
 ### Binaries — branch-only (never in master's working tree)
 
-| File | Approx size | Notes |
+| File | Size | Notes |
 |---|---|---|
 | `qa-tests-backend/test-cluster-artifacts/roxctl-central` | 29 MB | Compiled Go binary, branch `draft ocpinterop tests` |
-| `qa-tests-backend/test-cluster-artifacts/roxctl-secured-cluster-services` | 29 MB | Same binary content as above, different name, same commit |
+| `qa-tests-backend/test-cluster-artifacts/roxctl-secured-cluster-services` | 29 MB | Same binary content, different name in the same commit |
 | `qa-tests-backend/test-cluster-artifacts/data.tgz` | 1 MB | Test cluster tarball, same branch |
 | `tools/generate-schema/generate-schema` (3 versions) | ~11 MB | Compiled Go binary checked in during schema-generator development |
 | `tools/retest/retest` | ~5 MB | Compiled binary |
@@ -57,7 +82,7 @@ These were committed to master via `ROX-17753`/`ROX-7634`/`ROX-6370` and later
 removed by `3f9a5ebd9a Delete unused splunk TA artifacts` and
 `e47086a472 ROX-33752: update Splunk TA integration test for UCC-based TA`.
 
-| File | Approx size |
+| File | Size |
 |---|---|
 | `qa-tests-backend/artifacts/splunk-violations-test/TA-stackrox-2.0.5.spl` | 4.6 MB |
 | `qa-tests-backend/artifacts/splunk-violations-test/2024-09-17-TA-stackrox-2.0.3.spl` | 3.8 MB |
@@ -69,68 +94,74 @@ removed by `3f9a5ebd9a Delete unused splunk TA artifacts` and
 
 ### Orphaned blobs (auto-dropped)
 
-8 blobs totalling ~258 MB that were unreachable from all refs — git garbage that a
-normal `git gc` cannot remove once objects are packed. These are dropped automatically
-when `filter-repo` rewrites history because it only packs objects reachable from the
-rewritten refs.
+8 blobs totalling ~258 MB that were unreachable from all refs — git garbage that
+[`git gc`](https://git-scm.com/docs/git-gc) cannot remove once packed. These are
+dropped automatically when `filter-repo` rewrites history because it only packs objects
+reachable from the rewritten refs.
 
 ---
 
 ## What Was Kept
 
-All source code is untouched. The following large binary test fixtures are still present
-because they are live on `master` and intentional:
+All source code is untouched. The following binary test fixtures are live on `master`
+and were intentionally left in place:
 
 | File | Size | Purpose |
 |---|---|---|
-| `central/testutils/testdata/imgdata.json.gz` | 9.9 MB | Image scanning test fixture |
-| `compliance/node/index/testdata/usr/share/rpm/rpmdb.sqlite` | 1.4 MB | RPM database for compliance node tests |
-| `qa-tests-backend/artifacts/upgrade-tests/v2.4.16.4/stackrox_db_2019_03_01_03_48_45.zip` | 1.3 MB | Legacy DB snapshot for upgrade regression tests |
+| `central/testutils/testdata/imgdata.json.gz` | 9.9 MB | Image scanning benchmark fixture (100 MB uncompressed) |
+| `compliance/node/index/testdata/usr/share/rpm/rpmdb.sqlite` | 1.4 MB | RPM database snapshot for compliance node tests |
+| `qa-tests-backend/artifacts/upgrade-tests/v2.4.16.4/stackrox_db_2019_03_01_03_48_45.zip` | 1.3 MB | DB snapshot from 2019 for upgrade regression tests |
 | `pkg/fixtures/image/files/wordpress-centos-6.json` | 0.5 MB | Image fixture |
-| `pkg/mitre/files/mitre.json` | 0.5 MB | MITRE ATT&CK dataset |
+| `pkg/mitre/files/mitre.json` | 0.5 MB | [MITRE ATT&CK](https://attack.mitre.org/) dataset |
+
+> **Follow-up candidate:** `stackrox_db_2019_03_01_03_48_45.zip` was added in a single
+> commit in 2019 (`c0718a6dbe`) and has no code references in the current tree. If the
+> v2.4.16 upgrade path is no longer tested, this file can be deleted from master via a
+> normal commit (no history rewrite needed) and the next sync of this repo would shrink
+> by another ~1.3 MB.
 
 ---
 
 ## Reproducible Commands
 
 The following sequence reproduces the full cleanup from any clone of
-`stackrox/stackrox`. Requires [`git-filter-repo`](https://github.com/newren/git-filter-repo).
+`stackrox/stackrox`. Requires [`git-filter-repo`](https://github.com/newren/git-filter-repo)
+(`pip install git-filter-repo` or `brew install git-filter-repo`).
 
 ### Step 1 — Audit large blobs
 
+[`git filter-repo --analyze`](https://htmlpreview.github.io/?https://github.com/newren/git-filter-repo/blob/docs/html/git-filter-repo.html#_analysis) produces a full report of blobs sorted by size, with paths, in seconds:
+
 ```bash
-# List all blob objects over 500 KB, sorted by disk size
+git filter-repo --analyze
+# Report written to .git/filter-repo/analysis/
+# Key file: .git/filter-repo/analysis/blob-shas-and-paths.txt
+```
+
+For ad-hoc queries:
+
+```bash
+# List all blob objects over 500 KB, sorted by compressed disk size
 git cat-file --batch-all-objects --batch-check='%(objectsize:disk) %(objecttype) %(objectname)' \
   | awk '$2=="blob" && $1>500000 {print}' \
   | sort -rn
 
-# Map blob hashes to file paths across all history
-git rev-list --all --objects \
-  | awk 'NF>1' \
-  | sort -k1 > /tmp/all-objects-with-paths.txt
-
-# Find orphaned blobs (unreachable from any ref)
-git cat-file --batch-all-objects --batch-check='%(objectsize:disk) %(objecttype) %(objectname)' \
-  | awk '$2=="blob" && $1>500000 {print $3}' \
-  | while read hash; do
-      git rev-list --all --objects 2>/dev/null | grep -q "^$hash" \
-        || echo "ORPHANED: $hash"
-    done
-
-# Check whether a given commit is on master
+# Check whether a commit is on master (branch-only = safe to rewrite)
 git merge-base --is-ancestor <sha> master && echo "on master" || echo "branch-only"
 ```
 
 ### Step 2 — Create a clean bare clone to experiment on
+
+Never run `filter-repo` on your working checkout. Clone first:
 
 ```bash
 git clone --bare /path/to/stackrox /tmp/stackrox-clean.git
 cd /tmp/stackrox-clean.git
 ```
 
-### Step 3 — Strip known binary artifacts
+### Step 3 — Strip binary artifacts
 
-Pass 1: remove specific paths from all commits across all refs.
+**Pass 1:** remove specific paths from all commits across all refs.
 
 ```bash
 git filter-repo \
@@ -150,17 +181,28 @@ git filter-repo \
   --force
 ```
 
-Pass 2: safety net — strip any remaining blob over 10 MB. This catches blobs committed
-under multiple filenames (the `roxctl-secured-cluster-services` case: same binary content
-as `roxctl-central`, different path, same hash — Pass 1 removed one path but the object
-survived via the other). The 10 MB threshold is safe because the largest intentional
-live file is `imgdata.json.gz` at 9.9 MB.
+**Pass 2:** size-based safety net. Catches the same binary committed under multiple
+filenames (in this repo: `roxctl-central` and `roxctl-secured-cluster-services` were
+byte-for-byte identical — removing one path left the blob alive via the other).
 
 ```bash
 git filter-repo --strip-blobs-bigger-than 10M --force
 ```
 
+Before re-running against a future state of the repo, confirm that the largest
+intentional file on master is still under 10 MB:
+
+```bash
+git ls-tree -r master | awk '{print $3}' | \
+  git cat-file --batch-check='%(objectsize:disk) %(objectname)' | \
+  sort -rn | head -5
+```
+
 ### Step 4 — Maximize compression
+
+[`git gc --aggressive`](https://git-scm.com/docs/git-gc) repacks with `--window=250 --depth=250`
+(vs the default 10/50), yielding meaningfully smaller packs on repos with many similar objects.
+Expect this to take 5–15 minutes on a repo of this size.
 
 ```bash
 git gc --aggressive --prune=now
@@ -171,17 +213,18 @@ git gc --aggressive --prune=now
 ```bash
 # Confirm removed files are gone from HEAD
 git cat-file -t "HEAD:qa-tests-backend/test-cluster-artifacts/roxctl-central" 2>/dev/null \
-  || echo "GONE"
+  || echo "GONE: roxctl-central"
 
 # Confirm live fixtures are intact
-git cat-file -t "HEAD:central/testutils/testdata/imgdata.json.gz"
+git cat-file -t "HEAD:central/testutils/testdata/imgdata.json.gz" \
+  && echo "OK: imgdata.json.gz"
 
-# Check no blobs over 10 MB remain
-git cat-file --batch-all-objects --batch-check='%(objectsize:disk) %(objecttype) %(objectname)' \
-  | awk '$2=="blob" && $1>10000000 {print}'
-# (should produce no output)
+# Confirm no blobs over 10 MB remain
+result=$(git cat-file --batch-all-objects --batch-check='%(objectsize:disk) %(objecttype) %(objectname)' \
+  | awk '$2=="blob" && $1>10000000 {print}')
+[ -z "$result" ] && echo "OK: no blobs over 10 MB" || echo "FOUND LARGE BLOBS: $result"
 
-# Final size
+# Final pack size
 git count-objects -vH | grep size-pack
 ```
 
@@ -197,59 +240,82 @@ git push origin --tags
 
 ## Trade-offs and Implications
 
-**All commit SHAs change.** `git filter-repo` rewrites every commit in the graph. Even
-commits that never touched a removed file get new SHAs because parent SHAs are part of
-each commit's content. Applying this to `stackrox/stackrox` upstream would require:
+**All commit SHAs change.** [`git filter-repo`](https://github.com/newren/git-filter-repo)
+rewrites every commit in the graph. Even commits that never touched a removed file get
+new SHAs because parent SHAs are part of each commit's content. Applying this to
+`stackrox/stackrox` upstream would require:
 
 - A coordinated force-push to `master` and all affected branches
 - Every contributor running `git fetch && git reset --hard origin/master`
-- CI systems, bots, and tooling that store commit SHAs (e.g. JIRA links, Prow job
-  references) would reference invalid SHAs after the rewrite
+- CI systems, bots, and tooling that store commit SHAs (e.g. JIRA links, Prow job references) referencing invalid SHAs after the rewrite
 
-**Refs are pruned.** `filter-repo` drops branches where all commits became empty
-after path removal. The original ~7,000 refs collapsed to ~2,000 in this repo, as many
-remote-tracking branches from contributors contained only the removed artifacts.
+**Refs are pruned.** `filter-repo` drops branches where all commits became empty after
+path removal. The original ~7,000 refs collapsed to ~2,000. The pruned refs were
+remote-tracking branches from contributors whose branches contained only the removed
+artifacts — no active work was lost.
 
 **Orphaned blobs are a one-time fix.** Once stripped, they cannot re-accumulate
-naturally. New orphans would only appear from future history rewrites.
+naturally. New orphans would only appear from future history rewrites or abandoned
+force-pushed branches.
 
 **The Splunk artifacts were the main master-history cost.** Because `.spl` files were
 committed to master (not just branches), removing them requires rewriting master history
-— the most disruptive part of the operation. If the goal were only to clean branch
-artifacts (less disruption), ~390 MB → ~350 MB is achievable with zero master SHA
-changes.
+— the most disruptive part of this operation. If the goal were only to clean
+branch-only artifacts with zero master SHA changes, the reduction would be more modest:
+roughly 618 MB → ~350 MB with no coordinator needed.
 
 ---
 
 ## Preventing Future Bloat
 
-Add the following to `.gitignore` to prevent accidental binary commits:
+### .gitignore
 
 ```gitignore
-# Compiled binaries — use CI artifacts or release downloads instead
-tools/*/
-!tools/*/**.go
-!tools/*/**.sh
-!tools/*/**.mod
-!tools/*/**.sum
-
-# Diagnostic and cluster artifact dumps
-*_diagnostic_*.zip
+# Compiled binaries — fetch from CI artifact storage or release downloads instead
+tools/generate-schema/generate-schema
+tools/retest/retest
 qa-tests-backend/test-cluster-artifacts/roxctl-*
+
+# Diagnostic and cluster state dumps
+*_diagnostic_*.zip
+*_diagnostic_*.tar.gz
 qa-tests-backend/test-cluster-artifacts/*.tgz
 ```
 
-For large binary test fixtures that genuinely belong in the repo, consider
-[Git LFS](https://git-lfs.com/) — objects are stored externally and the pack file
-contains only small pointer files, so clone cost stays low regardless of fixture size.
+### Git LFS for large test fixtures
+
+For binary test fixtures that genuinely belong in the repo and are over a few MB,
+[Git LFS](https://git-lfs.com/) stores the content externally while keeping a small
+pointer file in the pack. Clone cost stays low regardless of fixture size:
+
+```bash
+git lfs track "*.sqlite"
+git lfs track "**/*.json.gz"
+```
+
+[GitHub's Git LFS documentation](https://docs.github.com/en/repositories/working-with-files/managing-large-files/configuring-git-large-file-storage) covers setup and pricing (free up to 1 GB storage / 1 GB bandwidth per month).
+
+### Pre-commit hook
+
+To prevent accidental binary commits before they enter history:
+
+```bash
+# .git/hooks/pre-commit (or via pre-commit framework)
+MAX_SIZE=10485760  # 10 MB
+git diff --cached --name-only | while read f; do
+  size=$(git cat-file -s ":$f" 2>/dev/null || echo 0)
+  if [ "$size" -gt "$MAX_SIZE" ]; then
+    echo "ERROR: $f is $(( size / 1048576 )) MB — files over 10 MB should use Git LFS"
+    exit 1
+  fi
+done
+```
 
 ---
 
 ## Tooling
 
-- [`git-filter-repo`](https://github.com/newren/git-filter-repo) — the modern
-  replacement for `git filter-branch` and BFG. Single-pass Python script, significantly
-  faster, safer default behavior (no backup refs, no `.git/refs/original/` clutter).
-- `git gc --aggressive` — repacks with maximum delta compression (`--window=250
-  --depth=250` vs the default 10/50). Takes longer but yields meaningfully smaller
-  packs on repos with many similar objects.
+- [`git-filter-repo`](https://github.com/newren/git-filter-repo) — the modern replacement for `git filter-branch` and [BFG Repo Cleaner](https://rtyley.github.io/bfg-repo-cleaner/). Single-pass Python script, significantly faster, safer defaults (no `refs/original/` backup clutter, explicit `--force` required).
+- [`git gc --aggressive`](https://git-scm.com/docs/git-gc) — repacks with maximum delta compression. Takes longer but yields meaningfully smaller packs on repos with many similar objects.
+- [GitHub: About large files on GitHub](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github) — GitHub's official guidance on file size limits and Git LFS.
+- [Git LFS](https://git-lfs.com/) — open source Git extension for versioning large files outside the pack.
