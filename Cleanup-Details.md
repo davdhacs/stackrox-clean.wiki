@@ -23,17 +23,28 @@ Clone cost before cleanup: **618 MB** for a bare clone with full history.
 
 ## Results
 
-| Metric | Before | After |
+| Metric | Before | After (experiment) |
 |---|---|---|
 | Pack size | 617.6 MiB | 102.3 MiB |
-| Reduction | — | **83%** |
+| Reduction | — | 83% |
 | Git objects | 738,871 | 466,353 (−37%) |
 | Refs | 7,057 | 2,093 |
 | Commits | 23,013 | 23,013 (all history preserved) |
 
-The 83% reduction comes from two sources:
-- ~258 MB of orphaned/unreachable blobs auto-dropped by filter-repo
-- ~77 MB of committed binary artifacts stripped from history
+The 83% figure is for the local bare clone used in the experiment. **It overstates what upstream users would see**, because it includes the effect of `git gc --aggressive` (~76 MiB of delta recompression) which GitHub does not preserve — GitHub repacks with its own settings when it receives a push.
+
+The realistic reduction cloners would see on GitHub, broken out by source:
+
+| Source | Savings | Persists on GitHub? |
+|---|---|---|
+| Orphaned blobs removed | ~258 MB | Yes — GitHub gc prunes them once branches are deleted |
+| Branch binaries removed | ~46 MB | Yes — unreachable after branch deletion |
+| Splunk artifacts removed from master | ~27 MB | Yes — content gone from history |
+| `git gc --aggressive` compression | ~76 MB | **No** — GitHub repacks with its own settings |
+| **Realistic total (branch cleanup only)** | **~304 MB (~50%)** | |
+| **Realistic total (+ full rewrite)** | **~331 MB (~54%)** | |
+
+A ~50% pack reduction from branch cleanup alone, with no SHA changes and no coordination required.
 
 ---
 
