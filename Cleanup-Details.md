@@ -31,10 +31,50 @@ Clone cost before cleanup: **618 MB** for a bare clone with full history.
 | Refs | 7,057 | 2,093 |
 | Commits | 23,013 | 23,013 (all history preserved) |
 
-The 83% reduction comes from three sources:
+The 83% reduction comes from two sources:
 - ~258 MB of orphaned/unreachable blobs auto-dropped by filter-repo
 - ~77 MB of committed binary artifacts stripped from history
-- ~178 MB recovered via `git gc --aggressive` delta-compression on the now-smaller object graph
+
+---
+
+## What Was Found — By SHA Impact
+
+92% of the recoverable bloat can be removed **without changing any master commit SHAs**.
+Only the Splunk artifacts — 8% of the savings — require a master history rewrite.
+
+### No master SHA changes required (~305 MB)
+
+| Item | Size | Date committed | Notes |
+|---|---|---|---|
+| 8 orphaned blobs | ~258 MB | Unknown | Unreachable from all refs — pruned automatically by gc once branches are deleted |
+| `test-cluster-artifacts/roxctl-central` + `roxctl-secured-cluster-services` | ~29 MB | Oct 2025 | Branch `draft ocpinterop tests`, never merged to master; same binary content committed under two names |
+| `tools/generate-schema/generate-schema` (3 versions) | ~11 MB | Sep 2025 | Local dev branch; binary committed during active development, cleaned up on same branch |
+| `tools/retest/retest` | ~5 MB | Apr 2026 | Branch-only |
+| `test-cluster-artifacts/data.tgz` | ~1 MB | Oct 2025 | Branch `draft ocpinterop tests`, never merged to master |
+| `stackrox_diagnostic_2024_05_17_12_41_45.zip` | ~0.7 MB | May 2024 | Accidental commit on a WIP branch |
+
+### Master SHA changes required (~27 MB)
+
+These were committed directly to master and require a full history rewrite to remove.
+All were deleted from master on **Apr 10, 2026** (`e47086a472 ROX-33752`).
+
+| Item | Size | Added to master | Age when deleted |
+|---|---|---|---|
+| `2021-04-13-TA-stackrox-1.1.2-input-validation-patched.spl` | 4.5 MB | May 2021 | ~5 years |
+| `2021-07-23-TA-stackrox-1.2.0-input-validation-patched.spl` | 4.5 MB | Aug 2021 | ~5 years |
+| `2023-07-10-TA-stackrox-2.0.0.spl` | 3.8 MB | Jul 2023 | ~3 years |
+| `splunk-common-information-model-cim_511.tgz` | 2.2 MB | Jul 2023 | ~3 years |
+| `2024-09-17-TA-stackrox-2.0.3.spl` | 3.8 MB | Sep 2024 | ~8 months |
+| `2025-01-17-TA-stackrox-2.0.4.spl` | 3.8 MB | Jan 2025 | ~4 months |
+| `TA-stackrox-2.0.5.spl` | 4.6 MB | Mar 2026 | ~6 weeks |
+
+### Summary
+
+| Approach | Savings | SHA impact |
+|---|---|---|
+| Delete problem branches + gc (immediate, zero disruption) | ~305 MB | None |
+| Full history rewrite (possible future optimization) | ~27 MB additional | All master SHAs change |
+| **Total** | **~332 MB** | |
 
 ---
 
