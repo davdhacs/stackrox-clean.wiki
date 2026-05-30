@@ -291,6 +291,20 @@ artifacts — no active work was lost.
 naturally. New orphans would only appear from future history rewrites or abandoned
 force-pushed branches.
 
+### Considered alternatives
+
+**Server-side shallow history.** Pushing a shallow clone to GitHub as the new upstream
+would preserve recent commit SHAs and remove old bloat, but permanently destroys git
+history — `git blame`, `git bisect`, and `git log` hit a hard wall at the truncation
+point. Not recommended.
+
+**Optimized mirror repo.** Maintaining a cleaned mirror alongside `stackrox/stackrox`
+and letting developers or CI opt in was considered. The mirror approach avoids any
+forced migration but introduces two problems: a continuous sync job to keep the mirror
+current, and two populations of clones with different commit SHAs for the same
+codebase. The SHA divergence between mirror and original would cause confusion and
+errors on branches that cross between them. Not recommended.
+
 ---
 
 ## Preventing Future Bloat
