@@ -198,15 +198,16 @@ git ls-tree -r master | awk '{print $3}' | \
   sort -rn | head -5
 ```
 
-### Step 4 — Maximize compression
-
-[`git gc --aggressive`](https://git-scm.com/docs/git-gc) repacks with `--window=250 --depth=250`
-(vs the default 10/50), yielding meaningfully smaller packs on repos with many similar objects.
-Expect this to take 5–15 minutes on a repo of this size.
+### Step 4 — Prune unreachable objects
 
 ```bash
-git gc --aggressive --prune=now
+git gc --prune=now
 ```
+
+This removes any remaining unreachable objects and consolidates loose objects into a
+pack. No special compression flags are needed: once pushed to GitHub, their
+infrastructure repacks the objects with their own settings — your local delta
+compression is not preserved through a clone.
 
 ### Step 5 — Verify
 
@@ -316,6 +317,6 @@ done
 ## Tooling
 
 - [`git-filter-repo`](https://github.com/newren/git-filter-repo) — the modern replacement for `git filter-branch` and [BFG Repo Cleaner](https://rtyley.github.io/bfg-repo-cleaner/). Single-pass Python script, significantly faster, safer defaults (no `refs/original/` backup clutter, explicit `--force` required).
-- [`git gc --aggressive`](https://git-scm.com/docs/git-gc) — repacks with maximum delta compression. Takes longer but yields meaningfully smaller packs on repos with many similar objects.
+- [`git gc`](https://git-scm.com/docs/git-gc) — prunes unreachable objects and consolidates loose objects. Standard settings are appropriate for an active development repo; GitHub repacks with its own settings on the server side regardless of local flags.
 - [GitHub: About large files on GitHub](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github) — GitHub's official guidance on file size limits and Git LFS.
 - [Git LFS](https://git-lfs.com/) — open source Git extension for versioning large files outside the pack.
