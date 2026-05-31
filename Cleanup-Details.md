@@ -35,25 +35,36 @@ The 83% figure is for the local bare clone used in the experiment. **It overstat
 
 The realistic reduction cloners would see on GitHub, broken out by source:
 
-| Source | Savings | Persists on GitHub? |
-|---|---|---|
-| Orphaned blobs removed | ~258 MB | Yes — GitHub gc prunes them once branches are deleted |
-| Branch binaries removed | ~46 MB | Yes — unreachable after branch deletion |
-| Splunk artifacts removed from master | ~27 MB | Yes — content gone from history |
-| `git gc --aggressive` compression | ~76 MB | **No** — GitHub repacks with its own settings |
-| **Realistic total (branch cleanup only)** | **~304 MB (~50%)** | |
-| **Realistic total (+ full rewrite)** | **~331 MB (~54%)** | |
+| Source | Savings | How | Persists on GitHub? |
+|---|---|---|---|
+| Orphaned blobs | ~258 MB | Automatic GitHub gc | Yes |
+| 3 binary artifact branches deleted | ~17 MB | `git push --delete` × 3 | Yes — after gc |
+| 3,091 stale branches deleted (>6 months old) | ~11 MB | Branch hygiene policy | Yes — after gc |
+| Splunk artifacts removed from master | ~27 MB | Full history rewrite | Yes |
+| `git gc --aggressive` compression | ~76 MB | Local experiment only | **No** — GitHub repacks with its own settings |
 
-A ~50% pack reduction from branch cleanup alone, with no SHA changes and no coordination required.
+**Resulting pack sizes:**
+
+| Scenario | Pack size | Reduction | SHA changes? |
+|---|---|---|---|
+| Today (baseline) | ~617 MB | — | — |
+| Orphaned blobs gc'd (automatic) | ~359 MB | −42% | No |
+| + Delete 3 binary branches | ~342 MB | −45% | No |
+| + Delete all branches >6 months | ~331 MB | −46% | No |
+| + Full history rewrite (Splunk) | ~177 MB | −71% | **Yes — all master SHAs change** |
+
+The zero-disruption path (no SHA changes) takes the repo from **617 MB → ~331 MB**.
+Getting below 200 MB requires the full history rewrite.
 
 ---
 
 ## What Was Found — By SHA Impact
 
-92% of the recoverable bloat can be removed **without changing any master commit SHAs**.
-Only the Splunk artifacts — 8% of the savings — require a master history rewrite.
+Of the ~313 MB total recoverable without `git gc --aggressive`, **~286 MB (91%)
+requires no master SHA changes** — only the Splunk artifacts (~27 MB, 9%) require a
+history rewrite.
 
-### No master SHA changes required (~305 MB)
+### No master SHA changes required (~286 MB)
 
 | Item | Size | Date committed | Notes |
 |---|---|---|---|
@@ -81,11 +92,12 @@ All were deleted from master on **Apr 10, 2026** (`e47086a472 ROX-33752`).
 
 ### Summary
 
-| Approach | Savings | SHA impact |
-|---|---|---|
-| Delete problem branches + gc (immediate, zero disruption) | ~305 MB | None |
-| Full history rewrite (possible future optimization) | ~27 MB additional | All master SHAs change |
-| **Total** | **~332 MB** | |
+| Approach | Pack after | Savings | SHA impact |
+|---|---|---|---|
+| Baseline | ~617 MB | — | — |
+| Orphaned blobs gc'd + delete 3 binary branches | ~342 MB | ~275 MB | None |
+| + Delete all branches >6 months | ~331 MB | ~286 MB | None |
+| + Full history rewrite (Splunk) | ~177 MB | ~440 MB | All master SHAs change |
 
 ---
 
