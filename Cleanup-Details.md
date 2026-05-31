@@ -1,7 +1,29 @@
 # Git History Cleanup — stackrox-clean
 
-This document captures the full analysis, methodology, commands, and results of the
-history rewrite that produced this repository from `stackrox/stackrox`.
+This document captures the full analysis, methodology, commands, and experimentally
+verified results of the history rewrite that produced this repository from
+`stackrox/stackrox`.
+
+---
+
+## Conclusion
+
+After a live experiment — cloning directly from GitHub, running the cleanup, pushing
+back, and measuring — the honest picture is:
+
+- **Real GitHub baseline: 275 MiB** (not 617 MB; the local pack was inflated by
+  ~347 MB of locally-orphaned objects from git experiments that were never on GitHub)
+- **Without history rewrite: ~10% reduction** (~27 MB) from branch deletions
+- **With history rewrite: ~17% total** (~46 MB) — experimentally confirmed
+- **Main value of cleanup:** ref count (4,958 → ~1,867, 63% fewer) improves the
+  speed of every `git fetch`, `git pull`, and clone handshake
+- **History rewrite recommendation:** the 46 MB / 17% savings does not justify the
+  coordination cost for 100 engineers. The branch cleanup alone is the practical path.
+
+`stackrox/stackrox` at 275 MiB is a reasonably well-maintained repository for its
+age and activity. The meaningful ongoing action is preventing new binary commits via
+`.gitignore` and a pre-commit hook, and adopting a policy of deleting branches older
+than 6 months.
 
 ---
 

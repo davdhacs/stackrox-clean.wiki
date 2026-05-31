@@ -2,9 +2,34 @@
 
 **No master commit SHA changes. No developer coordination. No migration.**
 
-The `stackrox/stackrox` repository pack has grown to ~617 MB. The majority of that
-bloat can be eliminated through branch deletions and GitHub's automatic garbage
-collection. This document describes the mechanism, the metrics, and exactly what to do.
+> **Updated after live experiment.** We initially estimated large savings based on a
+> local pack that was inflated by ~347 MB of locally-orphaned objects from git
+> experiments — objects that were never on GitHub. A fresh bare clone from
+> `github.com/stackrox/stackrox` measured the real baseline at **275 MiB**.
+> The numbers below reflect that ground truth.
+
+---
+
+## Honest assessment
+
+`stackrox/stackrox` at 275 MiB is a reasonably well-maintained repo for its age and
+activity level. The cleanup available without rewriting history is modest in MB terms:
+
+| Action | Pack savings | Value |
+|---|---|---|
+| Delete 3 binary branches | ~16 MB (6%) | Removes accidentally committed binaries |
+| Delete branches >6 months old | ~11 MB (4%) | Reduces ref count by 63% |
+| **Total, no SHA changes** | **~27 MB (10%)** | **Main value: ref advertisement speed** |
+
+The **ref count reduction** is where the real performance benefit lives, not the MB
+savings. Every `git fetch`, `git pull`, and clone pays a ref advertisement cost — git
+transmits all ref names before negotiating what objects to send. 4,958 → 1,867 refs
+means every routine git network operation is 63% lighter.
+
+A full history rewrite (the Splunk artifacts on master) adds another ~19 MB (7%) for
+a total of 17% reduction — but requires all contributors to resync and all CI/tooling
+SHAs to be updated. At 46 MB of total savings on a 275 MiB repo, the disruption cost
+outweighs the benefit.
 
 ---
 
@@ -17,12 +42,15 @@ objects and removes them from the pack. The sequence is always:
 
 > **Delete refs → objects become unreachable → gc removes them from the pack**
 
-There are three independent cleanup actions below, each with different mechanics and
-different payoffs.
+**PR ref note (experimentally verified):** GitHub does not preserve binary objects via
+closed PR refs. When a new pack is pushed that omits an object, GitHub removes it from
+its object store even if a closed PR referenced it. A history rewrite on
+`stackrox/stackrox` would cleanly remove binary blobs including those from historical
+PRs.
 
 ---
 
-## Action 1 — Delete 3 branches containing committed binary artifacts (~17 MB)
+## Action 1 — Delete 3 branches containing committed binary artifacts (~16 MB)
 
 Three branches on `origin` contain committed binary files (compiled executables,
 diagnostic archives). Deleting these branches makes those blobs unreachable; GitHub gc
@@ -44,7 +72,7 @@ git push origin --delete schema-generator
 git push origin --delete sb/add-first-control-api
 ```
 
-**Buys: ~17 MB freed from the pack after GitHub gc**
+No force push. No history rewrite. Standard branch deletion.
 
 ---
 
@@ -52,10 +80,9 @@ git push origin --delete sb/add-first-control-api
 
 3,091 of the repo's 4,958 branches were last touched before November 2025. A
 comprehensive scan confirmed these branches contain **zero unique blob content** — every
-source file they touch also exists on master, because the project uses squash-merge
-(content lands on master; branch commits become orphaned metadata). What's unique to
-them is only commit objects and tree objects — small individually, but significant in
-aggregate.
+source file they touch also exists on master (squash-merge workflow means content lands
+on master; branch commits become orphaned metadata). What's unique to them is only
+commit and tree objects — small individually but significant in aggregate.
 
 | Metric | Value |
 |---|---|
@@ -75,60 +102,55 @@ transmit all ref names before negotiating what objects to send.
 | Ref advertisement per operation | ~392 KB | ~147 KB |
 | **Savings per fetch/pull/clone** | | **~245 KB (63%)** |
 
-For a team running hundreds of CI jobs per day, this compounds: every shallow clone,
-every `git fetch` in a dev's terminal, every pull in a CI runner pays this cost.
-
-**This requires a team policy and communication** — deleting other contributors' branches
-without notice is disruptive. The recommended approach:
+**This requires a team policy and communication** — deleting other contributors'
+branches without notice is disruptive. The recommended approach:
 
 1. Announce a 2-week grace period: "branches untouched since November 2025 will be
    deleted; push a new commit to keep yours"
 2. Delete in bulk after the grace period
 3. Adopt a standing policy: branches merged or untouched for >6 months are deleted
 
-**Buys: ~11 MB freed + 63% reduction in fetch/pull/clone handshake overhead**
-
 ---
 
-## Action 3 — GitHub gc collects orphaned blobs (~258 MB, automatic)
+## Action 3 — Prevent future binary commits
 
-The pack already contains ~258 MB of **orphaned blobs** — objects unreachable from
-every ref right now. No branch deletion is needed; they are already garbage. They
-accumulated from prior rebases, force-pushes, and abandoned branch work over the years.
+The binary branches were the result of compiled artifacts being accidentally committed.
+A `.gitignore` addition and pre-commit hook prevent recurrence:
 
-[GitHub automatically runs gc](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github)
-on repositories periodically. The schedule is not published, but objects are typically
-collected within days to weeks. You can contact GitHub support to request an expedited
-gc if the timeline matters.
+```gitignore
+# Compiled binaries — use CI artifact storage or release downloads
+tools/generate-schema/generate-schema
+tools/retest/retest
+qa-tests-backend/test-cluster-artifacts/roxctl-*
+qa-tests-backend/test-cluster-artifacts/*.tgz
+*_diagnostic_*.zip
+*_diagnostic_*.tar.gz
+```
 
-**Buys: ~258 MB freed, no action required**
-
----
-
-## Combined summary
-
-| Action | Pack freed | Ref reduction | Effort |
-|---|---|---|---|
-| Delete 3 binary branches | ~17 MB | −3 | 3 commands |
-| Delete branches >6 months | ~11 MB | −3,091 | Team policy + bulk delete |
-| GitHub gc (automatic) | ~258 MB | — | None |
-| **Total** | **~286 MB (~46%)** | **−3,094 (63%)** | |
-
-No master commit SHAs change. No developer coordination required beyond the branch
-deletion announcement. Existing clones, CI runs, JIRA links, and chat references all
-remain valid.
+Pre-commit hook to block large files:
+```bash
+# .git/hooks/pre-commit
+MAX_SIZE=10485760  # 10 MB — matches GitHub's recommended threshold
+git diff --cached --name-only | while read f; do
+  size=$(git cat-file -s ":$f" 2>/dev/null || echo 0)
+  if [ "$size" -gt "$MAX_SIZE" ]; then
+    echo "ERROR: $f is $(( size / 1048576 )) MB — files over 10 MB should use Git LFS"
+    exit 1
+  fi
+done
+```
 
 ---
 
 ## Verification
 
-After GitHub gc has run (allow a few days after branch deletions):
+After branch deletions and GitHub gc (allow a few days):
 
 ```bash
-# From any fresh clone
+# Pack size
 git count-objects -vH | grep size-pack
 
-# Confirm ref count dropped
+# Ref count
 git ls-remote --heads origin | wc -l
 ```
 
@@ -138,5 +160,8 @@ git ls-remote --heads origin | wc -l
 
 ~27 MB of Splunk test plugin artifacts (`.spl` files) were committed directly to master
 between 2021 and 2026, then deleted from master in April 2026. Removing them from
-history requires a full history rewrite and changes all master commit SHAs. That is a
-separate, more disruptive operation — see [[Cleanup Details]] for the full analysis.
+history requires a full history rewrite and changes all master commit SHAs — adding
+~7% more reduction on top of the ~10% from branch cleanup. At 46 MB total savings on
+a 275 MiB repo, the disruption cost of that rewrite is hard to justify.
+
+For full details on the analysis methodology, see [[Cleanup Details]].
