@@ -8,5 +8,6 @@ An optimized copy of [stackrox/stackrox](https://github.com/stackrox/stackrox) w
 
 ## Pages
 
-- [[Zero Disruption Cleanup]] — what to do right now: branch deletions, no SHA changes, ~274 MB savings
+- [[Zero Disruption Cleanup]] — what to do right now: branch deletions, no SHA changes
+- [[Branch Cleanup Plan]] — full branch inventory, performance benchmarks, and bulk-delete commands
 - [[Cleanup Details]] — full analysis, methodology, reproducible commands, and results
