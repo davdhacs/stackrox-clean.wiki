@@ -23,48 +23,46 @@ Clone cost before cleanup: **618 MB** for a bare clone with full history.
 
 ## Results
 
-| Metric | Before | After (experiment) |
+> **Note:** These results are from an experiment using a fresh bare clone directly from
+> `github.com/stackrox/stackrox` pushed to `davdhacs/stackrox-clean`. All figures
+> reflect GitHub's actual pack size — not a local pack which contained ~347 MB of
+> locally-orphaned objects from prior git experiments that were never on GitHub.
+
+| Metric | Before (GitHub baseline) | After (history rewrite) |
 |---|---|---|
-| Pack size | 617.6 MiB | 102.3 MiB |
-| Reduction | — | 83% |
-| Git objects | 738,871 | 466,353 (−37%) |
-| Refs | 7,057 | 2,093 |
-| Commits | 23,013 | 23,013 (all history preserved) |
+| Pack size | **275 MiB** | **229 MiB** |
+| Reduction | — | **~46 MiB (17%)** |
+| Git objects | 553,238 | 524,618 (−5%) |
+| Master tip SHA | `3abcb62a72` | `69d2f4fb39` (all SHAs changed) |
+| Commits | 23,013+ | 23,013+ (all history preserved) |
 
-The 83% figure is for the local bare clone used in the experiment. **It overstates what upstream users would see**, because it includes the effect of `git gc --aggressive` (~76 MiB of delta recompression) which GitHub does not preserve — GitHub repacks with its own settings when it receives a push.
-
-The realistic reduction cloners would see on GitHub, broken out by source:
-
-| Source | Savings | How | Persists on GitHub? |
-|---|---|---|---|
-| Orphaned blobs | ~258 MB | Automatic GitHub gc | Yes |
-| 3 binary artifact branches deleted | ~17 MB | `git push --delete` × 3 | Yes — after gc |
-| 3,091 stale branches deleted (>6 months old) | ~11 MB | Branch hygiene policy | Yes — after gc |
-| Splunk artifacts removed from master | ~27 MB | Full history rewrite | Yes |
-| `git gc --aggressive` compression | ~76 MB | Local experiment only | **No** — GitHub repacks with its own settings |
-
-**Resulting pack sizes:**
+**Resulting pack sizes by scenario:**
 
 | Scenario | Pack size | Reduction | SHA changes? |
 |---|---|---|---|
-| Today (baseline) | ~617 MB | — | — |
-| Orphaned blobs gc'd (automatic) | ~359 MB | −42% | No |
-| + Delete 3 binary branches | ~342 MB | −45% | No |
-| + Delete all branches >6 months | ~331 MB | −46% | No |
-| + Full history rewrite (Splunk) | ~177 MB | −71% | **Yes — all master SHAs change** |
+| GitHub upstream today | 275 MiB | — | — |
+| Delete binary branches only | ~259 MiB | ~6% | **No** |
+| + Delete stale branches (>6 months) | ~248 MiB | ~10% | **No** |
+| Full history rewrite (all of above + Splunk) | **229 MiB** ✅ measured | **17%** | Yes — all master SHAs change |
 
-The zero-disruption path (no SHA changes) takes the repo from **617 MB → ~331 MB**.
-Getting below 200 MB requires the full history rewrite.
+### PR ref finding
+
+During the experiment, a PR was deliberately created and closed on a branch containing
+a 9 MB binary blob (`tools/retest/retest`), then the cleaned pack was pushed. A fresh
+clone confirmed the blob was **absent** — GitHub does not preserve binary objects via
+closed PR refs when a new pack is pushed that omits them. This is important for the
+upstream case: a history rewrite on `stackrox/stackrox` would clean up blobs even if
+historical PRs referenced them.
 
 ---
 
 ## What Was Found — By SHA Impact
 
-Of the ~313 MB total recoverable without `git gc --aggressive`, **~286 MB (91%)
-requires no master SHA changes** — only the Splunk artifacts (~27 MB, 9%) require a
-history rewrite.
+From the real GitHub baseline of 275 MiB, **~16 MB (35% of recoverable) requires no
+master SHA changes**. The Splunk artifacts (~27 MB) in master history account for the
+majority of what a history rewrite adds.
 
-### No master SHA changes required (~286 MB)
+### No master SHA changes required (~16 MB)
 
 | Item | Size | Date committed | Notes |
 |---|---|---|---|
@@ -94,10 +92,10 @@ All were deleted from master on **Apr 10, 2026** (`e47086a472 ROX-33752`).
 
 | Approach | Pack after | Savings | SHA impact |
 |---|---|---|---|
-| Baseline | ~617 MB | — | — |
-| Orphaned blobs gc'd + delete 3 binary branches | ~342 MB | ~275 MB | None |
-| + Delete all branches >6 months | ~331 MB | ~286 MB | None |
-| + Full history rewrite (Splunk) | ~177 MB | ~440 MB | All master SHAs change |
+| GitHub baseline | 275 MiB | — | — |
+| Delete binary branches | ~259 MiB | ~16 MB | None |
+| + Delete stale branches >6 months | ~248 MiB | ~27 MB | None |
+| + Full history rewrite (Splunk from master) | **229 MiB** ✅ | **~46 MB** | All master SHAs change |
 
 ---
 
